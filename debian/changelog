@@ -13,7 +13,7 @@ yandex-messenger-native (2.177.0-1) unstable; urgency=medium
     chats fetch in parallel; cached SQLite page is read off the GTK thread
   * Tests: 76 passed, 3 ignored
 
- -- BeZoom <naumov122@gmail.com>  Fri, 05 Dec 2026 12:30:00 +0300
+ -- BeZoom <naumov122@gmail.com>  Sat, 05 Dec 2026 12:30:00 +0300
 
 yandex-messenger-native (2.176.0-1) unstable; urgency=medium
 
