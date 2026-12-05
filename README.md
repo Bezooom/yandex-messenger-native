@@ -50,7 +50,7 @@
 
 [![CI](https://github.com/Bezooom/yandex-messenger-native/actions/workflows/ci.yml/badge.svg)](https://github.com/Bezooom/yandex-messenger-native/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/Bezooom/yandex-messenger-native)](https://github.com/Bezooom/yandex-messenger-native/releases/latest) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Версия 2.176.0** — нативный Linux-клиент Яндекс Мессенджера (чаты Телемоста) на Rust, GTK4 и Libadwaita. Быстрый, лёгкий, с night-темой Telegram Desktop и плотным списком чатов в стиле nheko.
+**Версия 2.177.0** — нативный Linux-клиент Яндекс Мессенджера (чаты Телемоста) на Rust, GTK4 и Libadwaita. Быстрый, лёгкий, с night-темой Telegram Desktop и плотным списком чатов в стиле nheko.
 
 [English summary](#-english-summary)
 
@@ -61,7 +61,14 @@
 > 
 > **Важный дисклеймер**: Данный проект является **неофициальным клиентом**, созданным сообществом для Яндекс Мессенджера. Он никак не связан, не поддерживается и не ассоциирован с ООО «Яндекс» или его дочерними компаниями. Разработчики проекта не заявляют никаких прав на товарные знаки, брендинг или медиа-ресурсы Яндекса. Используйте это программное обеспечение на свой страх и риск.
 
-> ✅ **Проверено на этом дереве (2.176.0):** `cargo check --bin yandex-messenger` чистый; `cargo test --bin yandex-messenger` → **74 passed, 3 ignored**; `cargo build --release` → бинарь 16 МБ, все `NEEDED`-библиотеки находятся. GUI и живые сетевые сценарии проверяются руками.
+> ✅ **Проверено на этом дереве (2.177.0):** `cargo check --bin yandex-messenger` чистый; `cargo test --bin yandex-messenger` → **76 passed, 3 ignored**; `cargo build --release` → бинарь 16 МБ, все `NEEDED`-библиотеки находятся. GUI и живые сетевые сценарии проверяются руками.
+
+### Что изменилось в 2.177.0
+
+- **Подсветка в списке остаётся на выбранном чате**: при открытии чат уезжает наверх, выделение привязано к `chat_id` и переставляется после любой пересортировки, а не остаётся на прежнем индексе строки.
+- **Перетаскивание файлов работает**: GTK4 отдаёт внешний drag как `GdkFileList`, прежний таргет на `gio::File` не срабатывал; теперь прикрепляются все файлы из дропа.
+- **Док эмодзи/стикеров открыт по умолчанию** и не закрывается после отправки стикера (как в Telegram); стартовый `set_empty()` больше его не прячет.
+- **История приходит быстрее**: страница возвращается по хвосту чата уведомлением вместо опроса каждые 200 мс, загрузки сериализуются по чату, кэш SQLite читается вне GTK-потока; зависание при клике по сообщению в «Избранном» устранено.
 
 ### Что изменилось в 2.176.0
 
@@ -298,13 +305,20 @@ sudo apt install -y ./dist/yandex-messenger-native_*_amd64.deb
 
 An unofficial native Linux desktop client for Yandex Messenger (now Telemost chats), written in Rust with GTK4 and Libadwaita. No Electron, no embedded browser for the main UI.
 
-**Release 2.176.0** is the sticker release:
+**Release 2.177.0** fixes chat-list selection, file drag-and-drop and the emoji dock:
+
+- chat-list highlight stays on the selected chat: selection is anchored by chat id and re-applied after every re-sort instead of keeping a stale row index;
+- file drag-and-drop works: GTK4 hands external drops over as a `GdkFileList`, so the old `gio::File` target never matched; every dropped file is attached now;
+- the emoji/sticker dock opens by default, survives the startup `set_empty()` and stays open after sending a sticker;
+- history pages return on the chat tail through a notifier instead of 200 ms polling, loads are serialized per chat, and the SQLite cache is read off the GTK thread.
+
+Release 2.176.0 was the sticker release:
 
 - stickers now send for real: the panel sends an `Image` payload with the sticker's CDN `FileInfo.Id2` (`stickers/images/…`), no upload, and official mobile/web clients render it as a sticker image instead of JSON text; live-gateway probe matrix recorded in tests and the API doc;
 - sticker bubbles survive history refetch: `stickers/` ids map to the direct CDN URL (`/file_shortterm/stickers/…` returned 404) and rendering resolves from the media attachment;
 - media-bearing WS pushes are parsed, so incoming photos appear live;
 - Goloom signaling gained the desktop JSON wire codec with protobuf parity and a loopback test;
-- tree is `make check`-clean, main-thread UI handles moved to `Rc`, 74 unit tests.
+- tree is `make check`-clean, main-thread UI handles moved to `Rc`, 76 unit tests.
 
 Earlier (2.175.3) focused on correctness rather than feature count:
 
@@ -316,7 +330,7 @@ Earlier (2.175.3) focused on correctness rather than feature count:
 - image viewer uses `gtk::Picture` with `ContentFit::Contain`, so photos fill the window and zoom really scales them;
 - the full bootstrap dump is opt-in via `YM_DUMP_BOOTSTRAP`.
 
-**Verified on this tree:** `cargo check` clean, `cargo test --bin yandex-messenger` → 74 passed / 3 ignored, release binary 16 MB with every `NEEDED` library resolved. Sticker send/receive was verified end-to-end against the live gateway and the official mobile client; other GUI and live network flows are manual, the dock and viewer are covered by widget and measure tests, not by a synthetic click in a live window.
+**Verified on this tree:** `cargo check` clean, `cargo test --bin yandex-messenger` → 76 passed / 3 ignored, release binary 16 MB with every `NEEDED` library resolved. Sticker send/receive was verified end-to-end against the live gateway and the official mobile client; other GUI and live network flows are manual, the dock and viewer are covered by widget and measure tests, not by a synthetic click in a live window.
 
 **Limitations:** voice, video and call media require `--features gstreamer` and are absent from the default and CI binary; Telemost meeting HTTP paths remain best-effort; animated stickers (`.tgs`/`.json`) do not render and sticker recents are not persisted; global search is not wired to the window yet (only the sidebar chat filter works); there is no Telegram-style left folder rail yet.
 

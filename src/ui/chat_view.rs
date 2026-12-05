@@ -496,7 +496,9 @@ impl ChatView {
         side_panel.set_size_request(360, -1);
         side_panel.set_hexpand(false);
         side_panel.set_vexpand(true);
-        side_panel.set_visible(false);
+        // Telegram layout: the emoji/sticker dock is open from the start
+        // instead of being summoned by a button.
+        side_panel.set_visible(true);
         side_panel.append(&side_header);
         side_panel.append(&side_stack);
 
@@ -1674,7 +1676,6 @@ impl ChatView {
             .add_named(sticker_panel.container(), Some("stickers"));
 
         let cv_select = self.clone();
-        let panel = self.side_panel.clone();
         sticker_panel.on_select(move |sticker_id, pack_id, file_url| {
             let chat_id_opt = {
                 let chat = cv_select.chat.lock().unwrap();
@@ -1685,7 +1686,8 @@ impl ChatView {
                     cb(chat_id.clone(), sticker_id, pack_id, file_url);
                 }
             }
-            panel.set_visible(false);
+            // Dock stays open: sending several stickers in a row is the
+            // common case, Telegram keeps the panel visible too.
         });
 
         *self.sticker_panel.lock().unwrap() = Some(sticker_panel);
@@ -1919,7 +1921,9 @@ impl ChatView {
     /// Hide chat view and show welcome empty state
     pub fn set_empty(&self) {
         *self.chat.lock().unwrap() = None;
-        self.side_panel.set_visible(false);
+        // The emoji/sticker dock stays open in the empty state (Telegram
+        // layout); hiding it here made the dock start closed at launch even
+        // though it is created visible.
         self.title_label.set_label("Телемост");
         self.status_label.set_label("");
         // Hide composer bar
@@ -2278,38 +2282,45 @@ impl ChatView {
 
     /// Drag-and-drop files + paste images into the chat.
     fn setup_file_drop_and_paste(self: &Rc<Self>) {
-        // DnD target on the whole chat container
-        let drop_target =
-            gtk::DropTarget::new(gio::File::static_type(), gtk::gdk::DragAction::COPY);
+        // DnD target on the whole chat container. GTK4 delivers file drags as
+        // a `GdkFileList` of GFile, not as one GFile: the previous target
+        // type never matched, so files dropped from a file manager were
+        // silently ignored.
+        let drop_target = gtk::DropTarget::new(
+            gtk::gdk::FileList::static_type(),
+            gtk::gdk::DragAction::COPY,
+        );
         let this = self.clone();
         drop_target.connect_drop(move |_target, value, _x, _y| {
-            let file = match value.get::<gio::File>() {
-                Ok(f) => f,
-                Err(_) => {
-                    log::warn!("drop: value is not gio::File — uri-list fallback will try");
-                    return false;
+            let Ok(files) = value.get::<gtk::gdk::FileList>() else {
+                return false;
+            };
+            let Some(chat_id) = this.current_chat_id() else {
+                return false;
+            };
+            let mut handled = false;
+            for file in files.files() {
+                let Some(path) = file.path() else {
+                    continue;
+                };
+                let filename = path
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "file.bin".into());
+                let Ok(bytes) = std::fs::read(&path) else {
+                    log::warn!("drop: cannot read {}", path.display());
+                    continue;
+                };
+                if bytes.is_empty() {
+                    continue;
                 }
-            };
-            let Some(path) = file.path() else {
-                return false;
-            };
-            let chat_id = match this.current_chat_id() {
-                Some(id) => id,
-                None => return false,
-            };
-            let filename = path
-                .file_name()
-                .map(|s| s.to_string_lossy().to_string())
-                .unwrap_or_else(|| "file.bin".into());
-            let bytes = std::fs::read(&path).unwrap_or_default();
-            if bytes.is_empty() {
-                return false;
+                if let Some(cb) = &*this.on_attach.lock().unwrap() {
+                    log::info!("drop: {} -> chat {}", filename, chat_id);
+                    cb(chat_id.clone(), bytes, filename);
+                    handled = true;
+                }
             }
-            if let Some(ref cb) = *this.on_attach.lock().unwrap() {
-                cb(chat_id, bytes, filename);
-                return true;
-            }
-            false
+            handled
         });
         self.container.add_controller(drop_target);
 
@@ -4716,10 +4727,17 @@ mod tests {
             cv.clone().init_emoji_picker();
             cv.clone().init_sticker_panel();
 
-            assert!(!cv.side_panel.is_visible(), "dock starts hidden");
+            assert!(
+                cv.side_panel.is_visible(),
+                "dock starts open (Telegram layout)"
+            );
+            assert_eq!(cv.side_stack.visible_child_name().as_deref(), Some("emoji"));
 
             cv.emoji_btn.emit_clicked();
-            assert!(cv.side_panel.is_visible(), "emoji click opens dock");
+            assert!(!cv.side_panel.is_visible(), "emoji click closes the dock");
+
+            cv.emoji_btn.emit_clicked();
+            assert!(cv.side_panel.is_visible(), "emoji click reopens dock");
             assert_eq!(cv.side_stack.visible_child_name().as_deref(), Some("emoji"));
 
             cv.sticker_btn.emit_clicked();
@@ -4736,6 +4754,24 @@ mod tests {
             assert!(!cv.side_panel.is_visible(), "second click hides dock");
         });
     }
+
+    #[test]
+    fn dock_stays_open_in_empty_startup_state() {
+        crate::ui::run_gtk_test(|| {
+            let auth = Arc::new(AuthManager::new().expect("auth manager"));
+            let cv = ChatView::new(auth);
+            cv.clone().init_emoji_picker();
+            cv.clone().init_sticker_panel();
+
+            // main.rs runs set_empty() before the first chat is opened; the
+            // dock used to be hidden there and stayed closed at launch.
+            cv.set_empty();
+            assert!(
+                cv.side_panel.is_visible(),
+                "startup empty state must keep the dock open"
+            );
+        });
+    }
 }
 
 #[cfg(test)]
@@ -4750,12 +4786,13 @@ mod layout_tests {
             cv.clone().init_emoji_picker();
             cv.clone().init_sticker_panel();
 
-            let closed_min = cv.container().measure(Orientation::Horizontal, -1).0;
-            cv.emoji_btn.emit_clicked();
-            assert!(cv.side_panel.is_visible(), "dock visible");
-
             let dock_min = cv.side_panel.measure(Orientation::Horizontal, -1).0;
+            assert!(cv.side_panel.is_visible(), "dock visible by default");
             let open_min = cv.container().measure(Orientation::Horizontal, -1).0;
+
+            cv.emoji_btn.emit_clicked();
+            assert!(!cv.side_panel.is_visible(), "dock closed by the toggle");
+            let closed_min = cv.container().measure(Orientation::Horizontal, -1).0;
 
             assert!(dock_min >= 360, "dock demands {dock_min} px");
             assert!(

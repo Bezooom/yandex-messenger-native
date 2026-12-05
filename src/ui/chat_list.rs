@@ -11,6 +11,7 @@ use gtk::{
     SingleSelection, StringList,
 };
 use libadwaita as adw;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -174,6 +175,12 @@ pub struct ChatListPanel {
     user_name_label: Label,
     /// Skeleton rows while loading chats
     skeleton_box: GtkBox,
+    /// Chat that owns the highlight. The list re-sorts whenever a message
+    /// arrives, so an index would point at a different row afterwards.
+    selected_chat_id: Rc<Mutex<Option<String>>>,
+    /// Set while the highlight is moved programmatically, so re-anchoring
+    /// after a re-sort does not re-open the chat.
+    suppress_selection: Rc<Cell<bool>>,
     /// Empty / no-results panel
     empty_box: GtkBox,
     empty_title: Label,
@@ -458,6 +465,9 @@ impl ChatListPanel {
             });
         }
 
+        let selected_chat_id: Rc<Mutex<Option<String>>> = Rc::new(Mutex::new(None));
+        let suppress_selection: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+
         let panel = Self {
             container,
             list_view,
@@ -480,6 +490,8 @@ impl ChatListPanel {
             empty_title,
             empty_subtitle,
             list_stack,
+            selected_chat_id,
+            suppress_selection,
         };
 
         panel.refresh_header(&auth);
@@ -1398,6 +1410,7 @@ impl ChatListPanel {
         drop(chats);
         self.model.apply_filter();
         self.model.update_chat_ids_model();
+        self.anchor_selection();
         self.show_list_or_empty();
     }
 
@@ -1407,6 +1420,7 @@ impl ChatListPanel {
         drop(chats);
         self.model.apply_filter();
         self.model.update_chat_ids_model();
+        self.anchor_selection();
         self.show_list_or_empty();
     }
 
@@ -1471,6 +1485,7 @@ impl ChatListPanel {
 
         // Update the GtkGioListStore model so the ListView knows about the items.
         self.model.update_chat_ids_model();
+        self.anchor_selection();
         self.show_list_or_empty();
     }
 
@@ -1506,6 +1521,7 @@ impl ChatListPanel {
         drop(chats);
         self.model.apply_filter();
         self.model.update_chat_ids_model();
+        self.anchor_selection();
         self.show_list_or_empty();
     }
 
@@ -1544,29 +1560,63 @@ impl ChatListPanel {
         self.model.apply_filter();
         self.model.set_selection(None);
         self.model.update_chat_ids_model();
+        self.anchor_selection();
         self.show_list_or_empty();
     }
 
     pub fn select_chat(&self, chat_id: &str) {
-        let chats = self.model.chats.lock().unwrap();
-        let visible = self.model.visible.lock().unwrap();
-        if let Some(pos) = visible.iter().position(|&orig_idx| {
-            if let Some(chat) = chats.get(orig_idx) {
-                chat.id == chat_id
-            } else {
-                false
-            }
-        }) {
+        *self.selected_chat_id.lock().unwrap() = Some(chat_id.to_string());
+        // Resolve the row first, then drop both guards: `select_item` emits
+        // notify::selected synchronously, and the selection callback locks
+        // `visible` again (std::sync::Mutex is not re-entrant).
+        let pos = {
+            let chats = self.model.chats.lock().unwrap();
+            let visible = self.model.visible.lock().unwrap();
+            visible
+                .iter()
+                .position(|&idx| chats.get(idx).is_some_and(|c| c.id == chat_id))
+        };
+        if let Some(pos) = pos {
             self.selection.select_item(pos as u32, false);
         }
+    }
+
+    /// Keep the highlight on the chat it belongs to after a re-sort.
+    /// Rows are addressed by position, so a new message landing above the
+    /// selected chat would otherwise leave the highlight on a different one.
+    fn anchor_selection(&self) {
+        let Some(id) = self.selected_chat_id.lock().unwrap().clone() else {
+            return;
+        };
+        let pos = {
+            let chats = self.model.chats.lock().unwrap();
+            let visible = self.model.visible.lock().unwrap();
+            visible
+                .iter()
+                .position(|&idx| chats.get(idx).is_some_and(|c| c.id == id))
+        };
+        let Some(pos) = pos else {
+            return;
+        };
+        if self.selection.selected() == pos as u32 {
+            return;
+        }
+        self.suppress_selection.set(true);
+        self.selection.select_item(pos as u32, false);
+        self.suppress_selection.set(false);
     }
 
     pub fn connect_chat_selected<F: Fn(Chat) + 'static>(&self, callback: F) {
         let chats = Rc::clone(&self.model.chats);
         let visible = Rc::clone(&self.model.visible);
+        let selected_chat_id = Rc::clone(&self.selected_chat_id);
+        let suppress_selection = Rc::clone(&self.suppress_selection);
 
         self.selection
             .connect_notify_local(Some("selected"), move |obj, _| {
+                if suppress_selection.get() {
+                    return;
+                }
                 let selection = obj.downcast_ref::<gtk::SingleSelection>().unwrap();
                 let idx = selection.selected();
                 eprintln!("[CHATLIST] Selection changed to index {}", idx);
@@ -1578,6 +1628,7 @@ impl ChatListPanel {
                             chat.display_name(),
                             chat.id
                         );
+                        *selected_chat_id.lock().unwrap() = Some(chat.id.clone());
                         callback(chat);
                     }
                 }
@@ -1590,6 +1641,53 @@ impl ChatListPanel {
 
     pub fn chats(&self) -> &Rc<Mutex<Vec<Chat>>> {
         &self.model.chats
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    use chrono::Duration;
+
+    /// The reported bug: opening a chat moves it to the top of the list, but
+    /// the highlight stays at its old row index, i.e. now on another chat.
+    #[test]
+    fn highlight_follows_chat_when_list_resorts() {
+        crate::ui::run_gtk_test(|| {
+            let auth = Arc::new(AuthManager::new().expect("auth manager"));
+            let mut panel = ChatListPanel::new(auth);
+
+            let mut a = Chat::default();
+            a.id = "a".into();
+            a.title = Some("A".into());
+            a.updated = Some(chrono::Utc::now());
+            let mut b = Chat::default();
+            b.id = "b".into();
+            b.title = Some("B".into());
+            b.updated = Some(chrono::Utc::now() - Duration::seconds(60));
+            panel.set_chats(vec![b, a]);
+
+            panel.select_chat("a");
+            assert_eq!(panel.selection.selected(), 0);
+
+            // A message lands in "b": the list re-sorts and "b" takes row 0.
+            {
+                let mut chats = panel.chats().lock().unwrap();
+                let b = chats.iter_mut().find(|c| c.id == "b").expect("chat b");
+                b.updated = Some(chrono::Utc::now() + Duration::seconds(5));
+            }
+            panel.update_unread("b", 1);
+
+            let chats = panel.chats().lock().unwrap();
+            let visible = panel.model.visible.lock().unwrap();
+            let selected_row = panel.selection.selected() as usize;
+            let chat_at_highlight = &chats[visible[selected_row]];
+            assert_eq!(
+                chat_at_highlight.id, "a",
+                "highlight must stay on the selected chat after a re-sort"
+            );
+            assert_eq!(selected_row, 1, "chat a moved to the second row");
+        });
     }
 }
 

@@ -63,10 +63,13 @@ pub struct AppController {
     drafts: Arc<DraftStore>,
     db: Arc<Database>,
     state: SharedState,
-    /// Serializes full-history loads: WS `history` responses are routed by
-    /// chat id, so two concurrent loads for one chat would steal each
-    /// other's frames and both degrade to fallback.
-    history_fetch_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Per-chat serialization of full-history loads: WS `history` responses
+    /// are routed by chat id, so two concurrent loads for one chat would
+    /// steal each other's frames and both degrade to the HTTP fallback.
+    /// Different chats load in parallel. Values are weak so a lock is
+    /// dropped once no load holds it.
+    history_fetch_locks:
+        Arc<tokio::sync::Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>>,
 }
 
 impl AppController {
@@ -105,7 +108,7 @@ impl AppController {
             drafts,
             db,
             state: Arc::new(Mutex::new(AppState::default())),
-            history_fetch_lock: Arc::new(tokio::sync::Mutex::new(())),
+            history_fetch_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         }
     }
 
@@ -119,6 +122,21 @@ impl AppController {
 
     pub fn http(&self) -> Arc<HttpClient> {
         self.http.clone()
+    }
+
+    /// Lock guarding a full-history load for one chat.
+    ///
+    /// Same-chat pages stay ordered (they share one collector keyed by chat
+    /// id), while unrelated chats never wait behind each other's network
+    /// round trip.
+    async fn history_fetch_lock_for(&self, chat_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self.history_fetch_locks.lock().await;
+        if let Some(existing) = locks.get(chat_id).and_then(std::sync::Weak::upgrade) {
+            return existing;
+        }
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        locks.insert(chat_id.to_string(), Arc::downgrade(&lock));
+        lock
     }
 
     /// Reload Passport session cookies from disk into HTTP client.
@@ -145,7 +163,8 @@ impl AppController {
     ) -> Result<(Vec<Message>, Option<String>), String> {
         // 0) WS history (full chronological page, incl. textless media).
         // Serialized with other history loads (see select_chat).
-        let _fetch_guard = self.history_fetch_lock.lock().await;
+        let fetch_lock = self.history_fetch_lock_for(chat_id).await;
+        let _fetch_guard = fetch_lock.lock().await;
         let max_mcs = self.resolve_history_cursor(chat_id, before_message_id, cursor);
         if self.ws.is_connected().await {
             match self.ws.get_history_messages(chat_id, max_mcs, limit).await {
@@ -396,7 +415,8 @@ impl AppController {
         // Serialize with other history loads (post-connect refresh may run
         // concurrently) — concurrent same-chat loads steal each other's
         // WS frames and both degrade to fallback.
-        let _fetch_guard = self.history_fetch_lock.lock().await;
+        let fetch_lock = self.history_fetch_lock_for(chat_id).await;
+        let _fetch_guard = fetch_lock.lock().await;
 
         // Fresh history, WS-first: the push-WS `history` method returns full
         // chronological pages (including textless images/files) while the
@@ -488,13 +508,24 @@ impl AppController {
                 }
             }
         }
-        // Prefer SQLite
-        if let Ok(msgs) = self.db.get_messages(&chat_id, Some(200)) {
-            if !msgs.is_empty() {
-                return msgs;
-            }
+        // Prefer SQLite, read off the caller's thread: this runs on the GTK
+        // main context, where holding the connection lock would stall the UI.
+        let cached = Self::db_cached_messages(self.db.clone(), chat_id.clone()).await;
+        if !cached.is_empty() {
+            return cached;
         }
         Self::load_cache_l2_async(chat_id).await.unwrap_or_default()
+    }
+
+    /// Read the SQLite page on a dedicated thread. Called from the GTK main
+    /// context, where a rusqlite lock or decode would freeze the window.
+    async fn db_cached_messages(db: Arc<Database>, chat_id: String) -> Vec<Message> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            let msgs = db.get_messages(&chat_id, Some(200)).unwrap_or_default();
+            let _ = tx.send(msgs);
+        });
+        rx.await.unwrap_or_default()
     }
 
     /// Create a new group chat
@@ -678,7 +709,8 @@ impl AppController {
 
     pub async fn fetch_fresh_messages(&self, chat_id: &str) -> Result<Vec<Message>, String> {
         // Serialize with other history loads (see select_chat).
-        let _fetch_guard = self.history_fetch_lock.lock().await;
+        let fetch_lock = self.history_fetch_lock_for(chat_id).await;
+        let _fetch_guard = fetch_lock.lock().await;
         // WS-first (full history incl. textless media), HTTP fallback.
         if self.ws.is_connected().await {
             match self.ws.get_history_messages(chat_id, None, 100).await {

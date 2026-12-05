@@ -5,7 +5,23 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-Current release: **2.176.0** (2026-11-25).
+Current release: **2.177.0** (2026-12-05).
+
+## 2.177.0 - 2026-12-05
+
+### Added
+* **Emoji/sticker dock is open from the start.** The right-hand dock opens with the window instead of waiting for a button; sending a sticker no longer closes it, so several stickers can be sent in a row (Telegram behaviour).
+
+### Fixed
+* **Chat-list highlight follows the chat.** Opening a chat moves it to the top of the list; the highlight used to stay on the old row index and therefore pointed at a different chat. Selection is now anchored by chat id and re-applied after every re-sort.
+* **File drag-and-drop works.** GTK4 delivers external file drags as a `GdkFileList` of `GFile`, not as a single `GFile`, so the previous drop target never matched a Files/Nautilus drop. The target now accepts a file list and attaches every file.
+* **The dock no longer disappears at launch.** `set_empty()` hid the panel on the startup path and nothing re-showed it.
+* **No deadlock when opening a saved message.** `select_chat` released the chat/visible mutexes before `select_item`, which emits `notify::selected` synchronously and re-locks them.
+
+### Changed
+* **History pages return on the chat tail.** The collector wakes the waiting request through a notifier instead of a 200 ms poll tick; the quiet window remains for servers that omit the tail.
+* **History loads are serialized per chat, not globally.** Same-chat pages stay ordered, different chats fetch in parallel.
+* **Cached SQLite page is read off the GTK main thread**, so opening a chat no longer blocks the window on a database lock.
 
 ## 2.176.0 - 2026-11-25
 

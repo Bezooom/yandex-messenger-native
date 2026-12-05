@@ -2,7 +2,7 @@
 
 [Русская версия](TESTPLAN.ru.md)
 
-## Current Status (2.176.0)
+## Current Status (2.177.0)
 
 | Phase | Status |
 |---|---|
@@ -11,7 +11,7 @@
 | 2 — Calls / Telemost | Shell only — WebRTC is still a stub |
 | Desktop trust | Notifications, tray, settings, ticks |
 
-**Tests:** `cargo test --all-targets` (74 passed, 3 ignored --bin yandex-messenger at last check).
+**Tests:** `cargo test --all-targets` (76 passed, 3 ignored --bin yandex-messenger at last check).
 
 ---
 
@@ -83,4 +83,4 @@ Check:
 
 - `debuild -us -uc` succeeds.
 - `.github/workflows/ci.yml` passes on a clean runner.
-- `make dist` produces `yandex-messenger-native_2.176.0-*`.
+- `make dist` produces `yandex-messenger-native_2.177.0-*`.

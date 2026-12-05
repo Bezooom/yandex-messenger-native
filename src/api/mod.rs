@@ -64,7 +64,7 @@ use reqwest::Client;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{oneshot, Mutex, Notify};
 
 use crate::api::auth::AuthManager;
 use crate::config;
@@ -99,6 +99,9 @@ struct HistoryCollectorState {
     acc: Vec<serde_json::Value>,
     tail_seen: bool,
     last_activity: Option<std::time::Instant>,
+    /// Wakes the waiting request as soon as a frame or the chat tail lands,
+    /// so a page is returned without a poll interval.
+    notify: Arc<Notify>,
 }
 
 /// WebSocket client for Yandex Messenger API
@@ -354,6 +357,7 @@ impl WebSocketClient {
                 st.last_activity = Some(now);
             }
         }
+        st.notify.notify_waiters();
     }
 
     fn find_json_field(val: &serde_json::Value, key: &str) -> Option<String> {
@@ -975,25 +979,42 @@ impl WebSocketClient {
         }
 
         // Collect until chat-tail, read-quiet timeout, or hard deadline.
-        // History frames arrive back-to-back, so a short quiet window is
-        // enough — keeps chat opening snappy.
+        // Frames wake this loop through the collector's notifier, so a page
+        // returns as soon as its tail lands instead of on a poll tick; the
+        // quiet window still covers servers that omit the tail.
+        let notify = { state.lock().await.notify.clone() };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let quiet = std::time::Duration::from_millis(1500);
         loop {
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            let done = {
-                let st = state.lock().await;
-                if st.tail_seen {
-                    true
-                } else {
-                    match st.last_activity {
-                        Some(t) => !st.acc.is_empty() && t.elapsed() > quiet,
-                        None => false,
-                    }
-                }
-            };
-            if done || std::time::Instant::now() >= deadline {
+            // Register before reading the state: a frame arriving in between
+            // must not be missed.
+            let notified = notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
+            let now = std::time::Instant::now();
+            if now >= deadline {
                 break;
+            }
+            let (done, quiet_left) = {
+                let st = state.lock().await;
+                let quiet_left = if st.acc.is_empty() {
+                    None
+                } else {
+                    st.last_activity.map(|t| quiet.saturating_sub(t.elapsed()))
+                };
+                (st.tail_seen, quiet_left)
+            };
+            if done {
+                break;
+            }
+            let wait = quiet_left.unwrap_or_else(|| deadline.saturating_duration_since(now));
+            if wait.is_zero() {
+                break;
+            }
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = tokio::time::sleep(wait) => break,
             }
         }
         self.history_collectors.lock().await.remove(chat_id);

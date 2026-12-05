@@ -2,7 +2,7 @@
 
 [English version](TESTPLAN.md)
 
-## Текущий статус (2.176.0)
+## Текущий статус (2.177.0)
 
 | Фаза | Статус |
 |---|---|
@@ -11,7 +11,7 @@
 | 2 — Звонки / Telemost | Только оболочка — WebRTC всё ещё заглушка |
 | Desktop trust | Уведомления, трей, настройки, тики |
 
-**Тесты:** `cargo test --all-targets` (74 passed, 3 ignored --bin yandex-messenger на последней проверке).
+**Тесты:** `cargo test --all-targets` (76 passed, 3 ignored --bin yandex-messenger на последней проверке).
 
 ---
 
@@ -84,4 +84,4 @@ make run
 
 - `debuild -us -uc` завершается успешно;
 - workflow `.github/workflows/ci.yml` проходит на чистом runner;
-- `make dist` собирает `yandex-messenger-native_2.176.0-*`.
+- `make dist` собирает `yandex-messenger-native_2.177.0-*`.

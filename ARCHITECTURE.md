@@ -2,7 +2,7 @@
 
 [Русская версия](ARCHITECTURE.ru.md)
 
-Current release: **2.176.0**.
+Current release: **2.177.0**.
 
 ## Overview
 

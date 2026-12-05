@@ -1,3 +1,20 @@
+yandex-messenger-native (2.177.0-1) unstable; urgency=medium
+
+  * Fix: chat list highlight follows the chat after a re-sort (selection is
+    anchored by chat id, not by row index)
+  * Fix: file drag-and-drop from file managers (GTK4 delivers GdkFileList;
+    the old gio::File target never matched)
+  * Fix: emoji/sticker dock is no longer hidden at startup; it opens by
+    default and stays open after sending a sticker (Telegram layout)
+  * Fix: select_chat releases the list mutexes before select_item, which
+    emitted notify::selected synchronously (saved-message click deadlock)
+  * Perf: history page returns as soon as the chat tail arrives instead of
+    polling every 200 ms; history loads are serialized per chat, so different
+    chats fetch in parallel; cached SQLite page is read off the GTK thread
+  * Tests: 76 passed, 3 ignored
+
+ -- BeZoom <naumov122@gmail.com>  Fri, 05 Dec 2026 12:30:00 +0300
+
 yandex-messenger-native (2.176.0-1) unstable; urgency=medium
 
   * Feature: stickers send as Image with sticker CDN FileInfo.Id2; official
