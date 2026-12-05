@@ -53,7 +53,7 @@
 **Версия 2.177.0** — нативный Linux-клиент Яндекс Мессенджера (чаты Телемоста) на Rust, GTK4 и Libadwaita. Быстрый, лёгкий, с night-темой Telegram Desktop и плотным списком чатов в стиле nheko.
 
 <p align="center">
-  <img src="screenshot.png" alt="Яндекс Мессенджер: список чатов, переписка и правый док эмодзи и стикеров" width="900">
+  <img src="docs/screenshot.png" alt="Яндекс Мессенджер: список чатов, переписка и правый док эмодзи и стикеров" width="900">
 </p>
 
 [English summary](#-english-summary)
