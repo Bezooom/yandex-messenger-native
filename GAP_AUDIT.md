@@ -6,7 +6,7 @@
 **Проект:** Yandex Messenger Native (неофициальный Linux-клиент, Rust + GTK4/Libadwaita)  
 **Версия кода на момент аудита:** ~2.165.x (по `dist/` / changelog)  
 **Объём:** ~20.6k LOC, 51 `.rs` файл  
-**Метод:** code review исходников, сверка с ROADMAP/README, визуальный снимок UI (`screenshot.png`)
+**Метод:** code review исходников, сверка с ROADMAP/README, визуальный снимок UI (`docs/screenshot.png`, текущий интерфейс)
 
 > Цель документа — честно ответить: **почему приложением пока «нет желания пользоваться»** и что именно нужно, чтобы дотянуться до повседневного уровня официального Яндекс Мессенджера (web/desktop), а не «спринтового чеклиста».
 
@@ -392,7 +392,7 @@ TESTPLAN и SECURITY/ROADMAP ссылаются на `notify-rust` — **рас�
 | `src/models/mod.rs` | `"No messages"` EN preview |
 | `ROADMAP.ru.md` | overstated completion |
 | `TESTPLAN.md` | tests behaviors that don't exist |
-| `screenshot.png` | visual evidence of preview/participants issues |
+| `docs/screenshot.png` | current UI reference (the 2.165 evidence image is no longer in the tree) |
 
 ---
 
